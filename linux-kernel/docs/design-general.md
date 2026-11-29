@@ -60,7 +60,7 @@
     ```
 
 5. Loading an OOT module taints the kernel.
-6. Loadable modules can only access kernel interfaces exported via `EXPORT_*()`.
+6. Modules built as loadable can only access kernel interfaces exported via `EXPORT_*()`.
     - E.g. `EXPORT_SYMBOL()` , `EXPORT_SYMBOL_GPL()` (for modules with the corresponding licenses).
     - Can be done by modules for other modules too.
     - Symbol use by the kernel is resolved at boot. Therefore, it will not be able to access symbols exported by kernel modules which are loaded afterwards.
@@ -101,6 +101,8 @@
     - E.g. Use `offset_t` for file offsets.
 7. Always use generic kernel methods/utilities if they are available.
 8. See [Working with Kernel Development - The Linux Kernel Documentation](https://docs.kernel.org/process/index.html).
+9. Always ensure that deprecated features are not used in new kernel code.
+    - See [Deprecated Features - The Linux Kernel Documentation](https://docs.kernel.org/process/deprecated.html).
 
 ### printk
 
@@ -148,6 +150,8 @@
                                 |   Mount initramfs    |
                                 |      (optional)      |
                                 |                      |
+                                | - Start "initial"    |
+                                |   PID 1              |
                                 | - Prepare to mount   |
                                 |   "real" rootfs      |
                                 +----------------------+
@@ -188,10 +192,12 @@
 
 2. Kernel does not make a distinction between processes and it's threads, or even kthreads.
     - Everything is a task with an associated `struct task_struct` with different settings.
-    - The underlying system call to spawn processes and threads is the same as well (`clone()`). See [clone(2) - man](https://man7.org/linux/man-pages/man2/clone.2.html).
+    - The underlying kernel code to spawn processes and threads is the same as well, even though there are several multiple calls like `fork()` , `clone()` , etc.
+    - See [fork(2) - man](https://man7.org/linux/man-pages/man2/fork.2.html).
+    - See [clone(2) - man](https://man7.org/linux/man-pages/man2/clone.2.html).
 3. Kernel can execute in 2 contexts:
     - Atomic/interrupt context: Cannot sleep.
-    - Process context: Typically executing on behalf of a user-space process. Can sleep.
+    - Process context: Typically executing on behalf of a user-space process or a kthread. Can sleep.
 4. Execution is transferred from user-space to kernel-space via synchronous IRQs (exceptions) or asynchronous IRQs.
 5. Nested-handling of IRQs is not considered as "sleep" for a pre-empted IRQ.
 6. Kernel may be configured to have its own code be preemptible or non-preemptible.
@@ -209,7 +215,7 @@
     | ---------- | ------------ |
     | `TASK_RUNNING` | Running, or waiting to be scheduled, on a CPU. |
     | `TASK_INTERRUPTIBLE` | Sleeping conditionally, i.e. can be woken up on signals (and become `TASK_RUNNING`). |
-    | `TASK_UNINTERRUPTIBLE` | Sleeping unconditionally, i.e. cannot be woken up on signals. |
+    | `TASK_UNINTERRUPTIBLE` | Sleeping unconditionally, i.e. cannot be woken up on signals (including fatal ones, there is `TASK_KILLABLE` for that). |
     | `TASK_STOPPED` | Stopped due to `SIGSTOP` , `SIGTSTP` , `SIGTTIN` , `SIGTTOU` . |
     | `TASK_TRACED` | Under tracing (`ptrace()`). |
     | `TASK_DEAD` | Exited. |
@@ -220,7 +226,7 @@
 
 1. Child processes must have their exit code read by the parent process via `wait()` .
     - Until then, the `struct task_struct` for the child process will not be cleaned up (zombie).
-2. Parent process is notified of child process exits based on the requested signal in `clone()` (`fork()` sets `SIGCHLD`).
+2. Parent process is notified of child process exits based on the requested signal (`fork()` sets `SIGCHLD` , `clone()` allows one to choose).
 3. If a parent process terminates itself, the child processes will generally be reparented to the init process, unless a grandparent process has set the subreaper attribute.
     - See [PR_SET_CHILD_SUBREAPER(2const) - man](https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html).
 4. A process can exit either by calling `exit()` , return-from-main(), due to signals or an unrecoverable CPU exception.
@@ -251,7 +257,7 @@
     - Allowed CPUs for a process = `affinity-mask & cpuset-mask`
 7. Kernel also provides adaptive-tick (dyntick) scheduling to isolate workloads on specific CPUs.
     - See [NO_HZ - The Linux Kernel Documentation](https://docs.kernel.org/timers/no_hz.html).
-8. Following guide shows how to combine all of the above-mentioned concepts:
+8. Following guide shows how to combine all of the above-mentioned concepts to implement effective CPU Isolation:
     - [CPU Isolation by SUSE Labs #1](https://www.suse.com/c/cpu-isolation-introduction-part-1/).
     - [CPU Isolation by SUSE Labs #2](https://www.suse.com/c/cpu-isolation-full-dynticks-part2/).
     - [CPU Isolation by SUSE Labs #3](https://www.suse.com/c/cpu-isolation-nohz_full-part-3/).
@@ -268,7 +274,7 @@
 
 ### Scheduling Policies For User-Space Tasks
 
-1. Tasks are categorized into policies, which in-turn determine priority and scheduling behavior.
+1. Tasks scheduling may be considered differently per-task depending on the *policy* selected for it.
     - `struct task_struct` for that task will keep track of this.
 2. Common policies are mentioned below:
     - `SCHED_OTHER` : Default policy.
@@ -294,8 +300,7 @@
 1. Short messages to tasks analogous to SW IRQs.
     - Typically applies to user-space processes.
     - Can be sent to kthreads in theory, but most signals may be ignored.
-2. Signals can either be ignored, handled via Linux default handler, or be handled via a process-installed handler.
-    - Processes may choose to block/mask certain signals.
+2. Signals can either be ignored/masked, handled via Linux default handler, or be handled via a process-installed handler.
     - Not all signals are blockable, or allow a process to install a handler. E.g. `SIGKILL` , `SIGSTOP` .
     - Many signals result in process termination.
 3. Signals of the same type cannot be queued generally.
@@ -310,13 +315,11 @@
 6. To send signals, one of the following system calls are common (there may be more):
     - `kill()` : See [kill(2) - man](https://man7.org/linux/man-pages/man2/kill.2.html).
     - `raise()` : See [raise(3) - man](https://man7.org/linux/man-pages/man3/raise.3.html).
-7. Kernel will typically not wake a process for signal handling (e.g. if its sleeping).
-    - Some signals like `SIGKILL` are an exception.
-8. Kernel typically checks for pending signals when:
+7. Kernel typically checks for pending signals when:
     - The process is being scheduled in.
-    - On return from IRQ.
+    - On return from IRQ (which is a scheduling point in general).
     - After return from a system call (which is a scheduling point in general) that was made by the process.
-9. Following behavior applies for signal handling in multi-threaded processes:
+8. Following behavior applies for signal handling in multi-threaded processes:
     - Installed signal handlers are shared across all threads.
     - Each thread may have its own mask of allowed and blocked signals.
         - For pthreads, see [pthread_sigmask(3) - man](https://man7.org/linux/man-pages/man3/pthread_sigmask.3.html).
@@ -324,13 +327,14 @@
     - If a signal is sent via `kill()` , any thread (which is not blocking it) may receive it.
         - `tgkill()` can be used to send a signal to a specific thread. See [tgkill(2) - man](https://man7.org/linux/man-pages/man2/tgkill.2.html).
     - If a signal is sent via `raise()` , the calling thread receives it.
-10. If signals are sent between processes across CPUs, an IPI may be used to internally invoke the scheduler so the signal can be dealt with.
-11. Signal handling via own handler can be done in a process in 2 ways:
+9. If signals are sent between processes across CPUs, an IPI may be used to internally invoke the scheduler so the signal can be dealt with.
+10. Signal handling via own handler can be done in a process in 2 ways:
     - Asynchronous (SW IRQ style approach): Install signal handler as traditionally done.
     - Synchrounous (polled approach): Use `signalfd()` .
         - Can be used in conjunction with `epoll()`.
         - See [signalfd(2) - man](https://man7.org/linux/man-pages/man2/signalfd.2.html).
-12. See [signal(7) - man](https://man7.org/linux/man-pages/man7/signal.7.html).
+        - See [epoll(7) - man](https://man7.org/linux/man-pages/man7/epoll.7.html).
+11. See [signal(7) - man](https://man7.org/linux/man-pages/man7/signal.7.html).
 
 
 ## Synchronization Methods
@@ -378,10 +382,10 @@ Key synchronization mechanisms available in kernel are listed below:
     - Tasks can be put to sleep (on a wait-queue) while waiting for a certain condition.
     - Tasks on a wait-queue are woken up if a wake notification was received AND the condition is satisfied.
         - Generally, all tasks on the wait-queue will wake up unless exclusive variants are used to wake up only some tasks (wake-up order is non-deterministic either way).
-    - As this sleeps it should only be used in process context.
+    - Will sleep i.e. can be used in process context only.
 7. Completion:
     - Wait for notification of an event (e.g. *something* to complete).
-    - Will sleep i.e. process context only.
+    - Will sleep i.e. can be used in process context only.
     - See [Completions - The Linux Kernel Documentation](https://docs.kernel.org/scheduler/completion.html).
 8. Read-Copy-Update (RCU):
     - Optimized for frequent low-overhead reads, and seldom writes.
@@ -406,7 +410,7 @@ Note that the kernel also provides:
 2. Memory barriers functions for controlling access reordering by the CPU.
     - One must include the platform-specific header to use it on a given platform. E.g. for x86, see `arch/x86/include/asm/barrier.h` .
     - There are barriers specific to controlling reordering of reads, writes and both reads and writes.
-        - E.g. a read barrier would ensure that all reads before that point are complete.
+        - E.g. A read barrier would ensure that all reads before that point are complete.
         - These come with a performance cost, so it is important to use the appropriate one.
     - Note that there are SMP variants of the same as well, which only insert memory barriers on SMP systems.
     - See [Memory Barriers - The Linux Kernel Documentation](https://docs.kernel.org/core-api/wrappers/memory-barriers.html).
@@ -417,7 +421,7 @@ In that case, `preempt_enable()` should also be called a corresponding number of
 Note that `preempt_enable()` is a scheduling point i.e. it may lead to a context switch when preemption actually gets re-enabled.
 There is a `preempt_enable_no_resched()` to avoid that.
 
-Note that taking a spinlock may disable preemption.
+Note that taking a spinlock may disable kernel preemption while within the critical section.
 
 
 ## Memory Addressing

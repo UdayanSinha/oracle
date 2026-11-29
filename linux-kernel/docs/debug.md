@@ -81,6 +81,11 @@
 3. `BUG()` and its variants will result in an OOPS message and may kill the user-space process (process context).
     - `/proc/sys/kernel/panic_on_oops` or `CONFIG_PANIC_ON_OOPS` will affect behavior of `BUG()` .
 4. It is also possible to call `panic()` , which will result in an OOPS message and cause a crash.
+5. It is not recommended to use `BUG()` in new kernel code. Instead `WARN()` or its variants should be used.
+    - If a fatal error is detected, then `panic()` should be called.
+6. If debugging via `printk()` , `%p` will print a hash of the actual address.
+    - If the real address is needed, then `%px` should be used.
+    - `%px` should not be used in production code.
 
 
 ## strace
