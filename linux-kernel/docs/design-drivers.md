@@ -105,7 +105,7 @@ In addition, the kernel may also interact with device drivers for the purpose of
         - It includes 2 additional fundamental structs: `struct device_driver` , `struct bus_type`
         - Together, these describe the device, bus it is connected to and the corresponding driver.
     - Information and parameter controls about the devices is exposed via sysfs.
-    - Drivers can be registered (`driver_register()`) and de-registered (`driver_unregister()`).
+    - Drivers can be registered (`driver_register()`) and unregistered (`driver_unregister()`).
 3. Driver code will rarely use these structs or functions directly.
     - Instead the corresponding structs and functions for the specific device type are used, which use the fundamental code internally.
     - E.g. for a PCIe device:
@@ -131,7 +131,7 @@ In addition, the kernel may also interact with device drivers for the purpose of
     - E.g. `module_pci_driver()` expects a `struct pci_driver` .
     - Defines driver call-backs (e.g. `probe()` , `remove()`), parameters and other config. relevant to that device driver type.
     - An important aspect of this struct is the ID table of devices that this driver supports.
-    - E.g. If a PCIe device is found where the VID:DID combination match what a driver supports, it will be bound to this driver.
+    - E.g. If a PCIe device is found where the VID:DID combination match what a driver supports, it will result in a call to `probe()` and be bound to this driver.
         - This assumes that the device is not already bound.
 4. Kernel also provides the means to allow easy clean-up of allocated memory in driver code via `devm_*()` functions.
     - E.g. `devm_kzalloc()` .
@@ -269,7 +269,7 @@ It can automatically handle most of the steps above, including:
     - Each softIRQ source has an assigned priority in the kernel.
 3. SoftIRQ statistics can be checked here: `/proc/softirqs`
 4. SoftIRQ handlers may be executed in the following ways:
-    - Via kernel checks for pending softIRQs (e.g. after execution of a IRQ).
+    - Via kernel checks for pending softIRQs (e.g. after execution of a HW IRQ handler).
     - Via scheduling-in of `ksoftirqd/*` tasks.
 5. If pending, softIRQs are executed in priority order.
 
@@ -504,7 +504,7 @@ Note the following:
         - `ndo_start_xmit()`
         - `ndo_do_ioctl()`
         - `ndo_get_stats64()`
-        - `ndo_tx_timeout`
+        - `ndo_tx_timeout()`
     - As mentioned before, unlike character/block devices, there are no filesystem nodes for a network device.
         - Call-backs like `ndo_open()` , `ndo_stop()` and `ndo_do_ioctl()` are called from user-space based on `ioctl()` calls on the socket file descriptor.
 3. The struct is registered and un-registered with `register_netdev()` and `unregister_netdev()` .
@@ -523,9 +523,9 @@ Note the following:
     - `netif_carrier_ok()`
 8. Each socket file descriptor has a corresponding `struct socket` associated with it.
     - Among other things, it includes a pointer to a `struct file` and `struct proto_ops` .
-    - Note that there is a `ioctl()` call-back in `struct proto_ops` too, which handles socket-level operations.
+    - Note that there is a `ioctl()` call-back in `struct proto_ops` too, which handles protocol-level operations.
     - Device-level operations are handled by `ndo_do_ioctl()` in `struct net_device` .
-9. `ioctl()` commands (both socket-level and device-level operations) are defined in `include/uapi/linux/sockios.h` .
+9. `ioctl()` commands (both protocol-level and device-level operations) are defined in `include/uapi/linux/sockios.h` .
     - Custom device-level `ioctl()` commands can be defined, see `SIOCDEVPRIVATE` .
     - Custom protocol-level `ioctl()` commands can be defined, see `SIOCPROTOPRIVATE` .
 10. `ip` can be used to manage configuration of network interfaces from user-space, see [ip(8) - man](https://man7.org/linux/man-pages/man8/ip.8.html).
