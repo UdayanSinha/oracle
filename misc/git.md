@@ -7,7 +7,7 @@
 2. [Git - Reference](https://git-scm.com/docs)
 
 
-## Basic Git & Gerrit Flows
+## Basic Flows
 
 ### Set up Git configuration (one-time step)
 
@@ -81,6 +81,72 @@ git pull --rebase origin <branch-to-rebase-from>    # resolve conflicts in speci
 git status
 git add …
 git rebase --continue
+```
+
+
+## Advanced/Productivity Flows
+
+### Interactive Rebase
+
+Clean up your commit history (squash, reword, fixup, or reorder) before pushing.
+
+```console
+git rebase -i <commit-hash>
+```
+
+### Stashing
+
+Temporarily shelf uncommitted changes to switch contexts.
+
+```console
+git stash               # Save changes
+git stash list          # View all stashes
+git stash pop           # Re-apply and remove the latest stash
+```
+
+### Working with Worktrees
+
+Work on multiple branches simultaneously in separate directories.
+
+```console
+git worktree add <path-to-new-dir> <branch-name>
+```
+
+### Cherry-picking
+
+Apply a specific commit from another branch to your current branch.
+
+```console
+git cherry-pick <commit-hash>
+```
+
+
+## Error Recovery & Safety-Net Flows
+
+### Reflog
+
+Recover "lost" commits or branches by tracking every change to the HEAD pointer.
+
+```console
+git reflog
+# Use the hash found in reflog to:
+git reset --hard <hash>
+```
+
+### Resetting
+
+Undo commits or modifications.
+
+```console
+git reset --soft <commit-hash>  # Undo commit, keep changes staged
+git reset --hard <commit-hash>  # Completely reset to a specific state (WARNING: destructive)
+```
+
+### Inspecting Differences
+
+```console
+git diff               # Unstaged changes
+git diff --staged      # Staged changes
 ```
 
 
