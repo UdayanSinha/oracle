@@ -20,6 +20,89 @@ Security can be classified into 3 areas:
 2. Security controls/features in the system (HW or SW).
 3. Security policies which utilizes the security controls/features.
 
+Linux kernel will generally provide the controls/features (means to enforce security), but leave the policy (firewall rules, capability use, etc) to user-space.
+
+
+## Basic Security Features
+
+### Discretionary Access Control (DAC)
+
+1. Inherited from traditional UNIX.
+2. Owner of a file (or file-like object, including directories) controls access permissions (read, write, execute).
+3. Permissions are applied at 3 levels: owner, group (of the owner), world/other.
+4. Executable files (programs) runs at the permission of the user, not the owner.
+    - Set UID (SUID) is an exception, see [Advanced File Permissions - Geeks for Geeks](https://www.geeksforgeeks.org/linux-unix/advance-file-permissions-in-linux).
+    - Gaining privileges (example EUID = 0) via SUID can be prevented by setting the no-new-privileges flag.
+    - See [PR_SET_NO_NEW_PRIVS(2const) - man](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html).
+5. POSIX Access Control List (ACL) extends DAC to allow finer control (e.g. specific user in a group, rather than the entire group).
+
+### Linux Security Module (LSM)
+
+1. Infrastructure for security mechanisms to control operations performed by tasks.
+    - Can provide fine-grained or system-wide policy control, depending on the LSM used.
+    - Addresses the gap with DAC, which relies on file-based access control (even with ACL).
+2. Security mechanisms are hooked into specific functions of the kernel (e.g. file opening, task killing, etc) for policy enforcement.
+    - Using the hooks, the LSMs are allowed to accept/reject the requested operation before it can execute.
+3. LSMs work in conjunction with DAC and other security/isolation features. Multiple LSMs may also be used simultaneously.
+4. Note that while there is "module" in the name, an LSM does not have to be a loadable kernel module.
+5. Active LSMs may be viewed here: `/sys/kernel/security/lsm`
+6. LSMs to be used can be specified:
+    - Via `CONFIG_LSM` .
+    - Via kernel command-line parameters (see usage of `lsm` ).
+7. See [Linux Security Module - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/LSM/index.html).
+
+### Namespaces
+
+1. Allows isolation of how system resources and states (filesystems, tasks, network, etc) are presented to a process.
+2. Not a security mechanism itself, but can be used to implemented security features.
+3. Different namespaces will affect isolation for different resources/states.
+    - Supported namespaces include: mount, IPC, network, user, PID, UTS, time, cgroup
+    - For information on all supported namespaces, see [namespaces(7) - man](https://man7.org/linux/man-pages/man7/namespaces.7.html).
+4. Namespaces are typically configured during process creation ( `clone()` ), or after-process creation ( `setns()` , `unshare()` ).
+5. A given namespace can typically be shared by one or more processes/threads.
+6. For multi-threaded processes, threads can typically be in separate namespaces but there are restrictions.
+    - See [setns(2) - man](https://www.man7.org/linux/man-pages/man2/setns.2.html).
+7. Each process has a `/proc/<PID>/ns` directory, which will have an entry for each supported namespace.
+    - For threads of the same process, this can be checked in `/proc/<PID>/task/<TID>/ns` .
+8. A namespace is generally torn down when the last process/thread using it gets terminated, but there are many exceptions.
+    - One way is to keep a namespace alive by bind-mounting it elsewhere.
+    - This can be used for containers to share pod-level namespaces w/o requiring a pause/infra container.
+    - Note that a pod-level PID namespace cannot be kept alive like this as PID #1 in that namespace must always stay running or the namespace will become unusable.
+    - For other options to do this, see [namespaces(7) - man](https://man7.org/linux/man-pages/man7/namespaces.7.html).
+
+### POSIX Capabilities
+
+1. Privilege management in traditional UNIX is coarse-grained:
+    - Processes are divided into 2 categories: privileged (EUID == 0) and non-privileged (EUID != 0).
+    - Privileged processes are exempt from nearly all privilege checks.
+    - Non-privileged processes undergo privilege checking of their effective UID (EUID), effective GID (EGID) and supplementary GIDs.
+2. Capabilities introduced as an LSM to allow for fine-grained privilege management.
+3. Each capability allows the *privilege* to perform certain operations.
+    - Even with EUID == 0, a process will not necessarily be able to perform these operations without the corresponding capability.
+4. For a multi-threaded process, each thread may have its own capabilities.
+5. Capabilities on a thread are divided into sets: permitted, inheritable, effective, bounded, ambient.
+6. Capabilities can also be inherited from the executable file (program).
+    - Can be prevented by setting the no-new-privileges flag.
+    - See [PR_SET_NO_NEW_PRIVS(2const) - man](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html).
+7. Capability set inheritance from parent to child processes is configurable:
+    - Capability sets are preserved across `fork()` / `clone()` .
+    - Capability sets may or may not be preserved across `execve()` depending on how the capability sets are configured, and if file capabilities are present.
+8. See [capabilities(7)- man](https://man7.org/linux/man-pages/man7/capabilities.7.html).
+
+### Control Group (Cgroup)
+
+1. Only cgroup v2 is considered in this section.
+2. Not a security mechanism itself, but may be used to contain attacks which aim to starve processes of system resources.
+3. Cgroups are used to partition system resources (CPUs, memory, etc) among processes.
+4. Different cgroup *controllers* are available, each allowing partitioning of a specific system resource.
+    - Available cgroup controllers in the system are listed in `cgroup.controllers` of the root cgroup (mount point of `cgroup2` filesystem, typically `/sys/fs/cgroup` ).
+    - To enable/disable a controller, it needs to be specified in `cgroup.subtree_control` with a `+` (enable) or a `-` (disable) prefix. E.g. `+cpuset`
+    - Child cgroup nodes will be able use the controllers once they are enabled.
+5. Each controller provides read-only (for status) and read-write (for config.) files named as `<controller>.<element>` .
+    - The root cgroup may not show all controller files that will otherwise be shown in the child cgroup nodes.
+    - Some controller files may be visible even if the controller was not enabled.
+6. See [Control Group v2 - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html).
+
 
 ## Address Space Layout Randomization (ASLR)
 
