@@ -145,3 +145,28 @@ Linux kernel will generally provide the controls/features (means to enforce secu
     - Most regular distros disable structure layout randomization for this reason.
 8. Can also be done for user-space programs using the same compiler features.
     - Should not be used for structures going across API and ABI boundaries (e.g. system calls, shared library interfaces, etc).
+
+
+## Secure Computing (seccomp)
+
+1. Enables restricting of allowed system calls by a process.
+    - Based on the premise that a process needs very few system calls beyond the initialization stage.
+    - Reducing available system calls will reduce the system-call attack surface of the kernel.
+2. Using seccomp involves use of the corresponding system-call, see [seccomp(2) - man](https://man7.org/linux/man-pages/man2/seccomp.2.html).
+    - For multi-threaded processes, seccomp is applied for the calling thread.
+3. Has 2 modes of operation:
+    - Strict mode:
+        - Only a few system calls ( `read()` , `write()` , `exit()` , `sigreturn()`) permitted.
+        - Even `send()` , `recv()` and its variants are not permitted. The thread must use `read()` and `write()` instead.
+        - Thus, the thread:
+            - Is only allowed to read/write files (or pseudo-files like pipes, devices, etc), handle signals and terminate.
+            - Will not be allowed to increase the size of heap or stack regions.
+            - Cannot open new files once seccomp is enabled.
+        - Attempt to use any other system-call will result in `SIGKILL` being sent to the process.
+    - Filter mode:
+        - System calls to restrict/allow can be specified.
+        - Actions to take (allow, kill, return error, etc) on restricted system-calls can also be specified.
+        - Rules are specified via BPF (not the same as eBPF) instructions.
+4. Note that some system-calls may have user-space-only implementations in certain architectures.
+    - Will not trigger seccomp actions in such cases (behavior will vary across architectures).
+    - E.g. `gettimeofday()` , `time()`, `clock_gettime()` .

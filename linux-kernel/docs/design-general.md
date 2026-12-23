@@ -13,6 +13,7 @@
 - [Memory Addressing](#memory-addressing)
 - [Memory Management](#memory-management)
 - [Caches & Swap](#caches--swap)
+- [enhanced Berkeley Packet Filter (eBPF)](#enhanced-berkeley-packet-filter-ebpf)
 
 
 ## Notes
@@ -726,3 +727,27 @@ For page cache, the pages may not correspond to contiguous storage blocks.
     - OOM kill probablity for a process can be adjusted: `/proc/<PID>/oom_score_adj`
         - Values typically range from -1000 (nearly unkillable) to 1000 (most-preferred kill).
 7. Kernel can be configured to panic on OOM kills: `/proc/sys/vm/panic_on_oom`
+
+
+## enhanced Berkeley Packet Filter (eBPF)
+
+1. BPF was originally intended for network packet filtering, and developed at the Lawrence Berkeley lab (hence the name).
+    - Executes specialized programs in a virtual machine running within the kernel.
+    - Programs are written using its own conventions and interfaces (i.e. it is not regular kernel-space code).
+    - Kernel will call the programs like a function.
+2. The enhanced version of BPF is much more capable:
+    - Programs can attach to various points within the kernel.
+    - Programs can record information, modify information, cause side effects, etc.
+3. eBPF programs are loaded from user-space.
+    - It will be verified by the kernel to ensure that it cannot cause a panic (or the laoding will fail).
+4. eBPF programs may be specific to a kernel version.
+    - Using CO-RE (Compile Once - Run Everywhere) may not guarantee universal compatibility.
+5. The eBPF project also provides program examples.
+    - Check distro guidance for how to install and access the programs.
+    - For Debian (as of Debian 13):
+        - Many programs are part of the same package which provides the compiler ( `bpfcc-tools` ).
+        - Additional programs (tracing-specific) are provided in ( `bpftrace` ).
+        - Program binaries are available at `/usr/sbin` (contain `-bpfcc` suffix).
+        - Documentation for each program is provided at `/usr/share/doc/bpfcc-tools/examples` .
+    - Note that the programs need `sudo` to be used.
+6. See [eBPF Docs](https://docs.ebpf.io).
