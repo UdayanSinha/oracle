@@ -170,3 +170,112 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 4. Note that some system-calls may have user-space-only implementations in certain architectures.
     - Will not trigger seccomp actions in such cases (behavior will vary across architectures).
     - E.g. `gettimeofday()` , `time()`, `clock_gettime()` .
+
+
+## Verified Boot
+
+1. Intended to ensure that only trusted/authentic SW can be run on a system.
+    - Several SW components involved in a system: firmware, bootloader, kernel, rootfs.
+    - As part of verified boot, each preceding component will ensure that the next component is authentic (*chain of trust*).
+    - If the SW components are replaced with malicious ones, it should result in a boot failure.
+2. Authentication is based on Public Key Infrastructure (PKI):
+    - Hash of the SW component image is signed with the private key.
+    - A hash of the SW component image is measured/calculated by the verifier component.
+    - The signature is checked using the public key, and the hashes are compared:
+        - Signature verification passed => SW is authentic.
+        - Hash values match => SW is untampered.
+3. The *root of trust* is typically where the chain of trust starts.
+    - Must be something that cannot be easily tampered via SW.
+    - For SoCs targeting embedded devices, this may be some kind of secure storage (e.g. OTP fuses):
+        - Provides the means to store public key information which can be used to verify the (1st stage) firmware image.
+    - The code at the boot vector (usually ROM) will read the verified boot settings and the secure storage to perform the initial authentication.
+4. Secure Boot is the Universal Extensible Firmware Interface (UEFI) specification for verified boot.
+5. For typical (desktop/server) distros, this represents a challenge as the UEFI in the system will not have the public keys for each possible distro:
+    - A extra *shim* layer is added, which is signed by Microsoft Certificate Authority (CA).
+        - Microsoft signatures are generally always recognized by UEFI.
+    - In addition, a user may optionally enroll their own keys if they want to sign the kernel and modules (via MOK Manager) themselves.
+        - MOK: Machine Owner Key.
+    - Note that not all distros use the Microsoft-certified shim, in that case the user must sign and enroll the keys before enabling Secure Boot.
+6. The diagram below shows how Secure Boot would function on a typical UEFI system using a distro with shim:
+
+    ```
+    +----------------------+
+    |   Power On / Reset   |    (start execution from boot vector in boot ROM)
+    |                      |
+    | Contains:            |
+    | - Root of trust      |    (root of trust implementation is vendor-defined)
+    +----------------------+
+      |---> +----------------------+
+            |         UEFI         |
+            |                      |    (signed by vendor key)
+            | Contains:            |
+            | - MS key             |
+            +----------------------+
+              |                                          Secure Boot Specification applies from here onwards
+    ----------|----------------------------------------------------------------------------------------------
+              |---> +-----------------------+
+                    |         shim          |
+                    |                       |    (signed by MS key)
+                    | Contains:             |
+                    | - MOK database access |
+                    | - Distro key          |    (keys are being enrolled)
+                    | - Ephemeral key       |------------------------------> +-------------+
+                    +-----------------------+                                | MOK Manager |
+                      |                                                      |             |    (signed by ephemeral key)
+                      | (no keys are being enrolled)                         +-------------+
+                      |                                                        |---> Store key in MOK database
+                      |                                                              (non-volatile storage) and reboot
+                      |---> +-------------------+
+                            |     Bootloader    |
+                            |                   |    (signed by distro/MOK key)
+                            | Contains:         |
+                            | - Distro/MOK key  |
+                            +-------------------+
+                              |---> +------------------+
+                                    |      Kernel      |
+                                    |                  |    (signed by distro/MOK key)
+                                    | Contains:        |
+                                    | - Distro/MOK key |
+                                    +------------------+
+    ```
+
+7. The flow below demonstrates how keys may be created and enrolled in UEFI:
+
+    ```console
+    # create a key
+    openssl req -new -x509 -newkey rsa:4096 -keyout private-keyfile.priv \
+    -outform DER -out public-keyfile.der -days 36500 -subj "/CN=CA Name/"
+
+    # prepare PEM file (needed for signing builds)
+    openssl x509 -inform DER -in public-keyfile.der -out public-keyfile.pem
+
+    # request key enrollment with MOK Manager
+    sudo mokutil --import public-keyfile.der
+    sudo mokutil --list-new    # list keys that are requested to be enrolled
+    sudo mokutil --list-enrolled    # list keys that are already enrolled
+    sudo mokutil --revoke-import    # if the key enrollment request should be aborted
+
+    # finish key enrollment
+    reboot    # MOK Manager screen will be displayed upon reboot to verify and complete enrollment
+
+    # verify that key was found during kernel start-up
+    sudo dmesg | grep cert
+    ```
+
+8. The flow below demonstrates how keys may be used to sign builds of the kernel:
+
+    ```console
+    sbsign --key private-keyfile.priv --cert public-keyfile.pem /path/to/linux-image    # sign the build
+    sbverify --list /path/to/linux-image.signed    # check for signature presence
+
+    sudo mv /path/to/linux-image.signed /boot/linux-image
+
+    # reboot into the new kernel
+    # might need bootloader (e.g. GRUB) or similar changes before rebooting
+    reboot
+    ```
+
+9. Note that the initrd (if present) and the rootfs, while part of the total verified boot flow, is not covered in Secure Boot.
+    - Initrd is possible to be covered by building and signing it as part of a Unified Kernel Image (UKI).
+        - UKI combines a stub bootloader (like the EFI Stub), kernel, initrd and associated metadata like the kernel command-line into a single image.
+    - Rootfs is covered via measures like dm-verity.
