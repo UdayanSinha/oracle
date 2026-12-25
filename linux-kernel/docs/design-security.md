@@ -174,21 +174,21 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 
 ## Verified Boot
 
-1. Intended to ensure that only trusted/authentic SW can be run on a system.
+1. Intended to ensure that only trusted SW can be run on a system.
     - Several SW components involved in a system: firmware, bootloader, kernel, rootfs.
-    - As part of verified boot, each preceding component will ensure that the next component is authentic (*chain of trust*).
+    - As part of verified boot, each preceding component will ensure that the next component is trusted (*chain of trust*).
     - If the SW components are replaced with malicious ones, it should result in a boot failure.
-2. Authentication is based on Public Key Infrastructure (PKI):
+2. Verification is based on Public Key Infrastructure (PKI):
     - Hash of the SW component image is signed with the private key.
     - A hash of the SW component image is measured/calculated by the verifier component.
-    - The signature is checked using the public key, and the hashes are compared:
-        - Signature verification passed => SW is authentic.
+    - The signature is verified using the public key, and the hashes are compared:
+        - Signature verification passed => SW comes from a trusted source.
         - Hash values match => SW is untampered.
-3. The *root of trust* is typically where the chain of trust starts.
+3. The *root of trust* is where the chain of trust starts.
     - Must be something that cannot be easily tampered via SW.
     - For SoCs targeting embedded devices, this may be some kind of secure storage (e.g. OTP fuses):
         - Provides the means to store public key information which can be used to verify the (1st stage) firmware image.
-    - The code at the boot vector (usually ROM) will read the verified boot settings and the secure storage to perform the initial authentication.
+    - The code at the boot vector (usually ROM) will read the verified boot settings and the secure storage to perform the initial verification.
 4. Secure Boot is the Universal Extensible Firmware Interface (UEFI) specification for verified boot.
 5. For typical (desktop/server) distros, this represents a challenge as the UEFI in the system will not have the public keys for each possible distro:
     - A extra *shim* layer is added, which is signed by Microsoft Certificate Authority (CA).
@@ -246,7 +246,7 @@ Linux kernel will generally provide the controls/features (means to enforce secu
     openssl req -new -x509 -newkey rsa:4096 -keyout private-keyfile.priv \
     -outform DER -out public-keyfile.der -days 36500 -subj "/CN=CA Name/"
 
-    # prepare PEM file (needed for signing builds)
+    # prepare PEM file (needed for signing builds later)
     openssl x509 -inform DER -in public-keyfile.der -out public-keyfile.pem
 
     # request key enrollment with MOK Manager
@@ -265,6 +265,7 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 8. The flow below demonstrates how keys may be used to sign builds of the kernel:
 
     ```console
+    # key-pair generated previously and enrolled with MOK Manager
     sbsign --key private-keyfile.priv --cert public-keyfile.pem /path/to/linux-image    # sign the build
     sbverify --list /path/to/linux-image.signed    # check for signature presence
 
@@ -275,7 +276,42 @@ Linux kernel will generally provide the controls/features (means to enforce secu
     reboot
     ```
 
-9. Note that the initrd (if present) and the rootfs, while part of the total verified boot flow, is not covered in Secure Boot.
+9. Note that the initrd (if present) and the rootfs, while part of the overall verified boot flow, is not covered in Secure Boot.
     - Initrd is possible to be covered by building and signing it as part of a Unified Kernel Image (UKI).
         - UKI combines a stub bootloader (like the EFI Stub), kernel, initrd and associated metadata like the kernel command-line into a single image.
     - Rootfs is covered via measures like dm-verity.
+    - Loading of trusted kernel modules is supported by kernel module signing.
+
+
+## Kernel Module Signing
+
+1. Controls loading of untrusted kernel modules into a running kernel.
+    - Intended to work as part of the overall verified boot flow.
+    - Relies upon signing modules at build-time and verifying the signatures during module loading.
+    - Can be used in conjunction with LoadPin to ensure that the kernel modules are loaded from a trusted filesystem.
+2. Signature enforcement may be:
+    - Restrictive: Loading fails with an untrusted/missing signature.
+    - Permissive: Loading is allowed even with an untrusted/missing signature, but will taint the kernel.
+        - Can be done via the defconfig (see `CONFIG_MODULE_SIG_FORCE` ) or via kernel command-line parameters (see usage of `module.sig_enforce` ).
+        - Other security features may affect this behavior even if a permissive behavior was specified in the defconfig or via kernel command-line parameters.
+3. It can be configured to have the signing be done:
+    - Automatically during the build (will be done during `modules_install` ).
+    - Manually via kernel-provided signing script. Example of manual signing:
+
+        ```console
+        # key-pair generated previously
+        export KBUILD_SIGN_PIN="key-passphrase"    # must also be set prior to kernel build
+
+        /path/to/kernel-src/scripts/sign-file hash-algorithm \
+        /path/to/private-keyfile.priv /path/to/public-keyfile.der /path/to/kernel-module.ko
+        ```
+
+4. Furthermore, the signing key may be automatically generated during the build, or be manually provided.
+    - Key does not need to be the same as used for Secure Boot.
+5. See [Module Signing - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/module-signing.html).
+
+
+## fs-verity
+
+
+## Audit
