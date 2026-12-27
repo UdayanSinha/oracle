@@ -45,7 +45,7 @@ Linux kernel will generally provide the controls/features (means to enforce secu
     - Using the hooks, the LSMs are allowed to accept/reject the requested operation before it can execute.
 3. LSMs work in conjunction with DAC and other security/isolation features. Multiple LSMs may also be used simultaneously.
 4. Note that while there is "module" in the name, an LSM does not have to be a loadable kernel module.
-5. Active LSMs may be viewed here: `/sys/kernel/security/lsm`
+5. Active LSMs may be viewed in securityfs: `/sys/kernel/security/lsm`
 6. LSMs to be used can be specified:
     - Via `CONFIG_LSM` .
     - Via kernel command-line parameters (see usage of `lsm` ).
@@ -219,12 +219,13 @@ Linux kernel will generally provide the controls/features (means to enforce secu
                     | Contains:             |
                     | - MOK database access |
                     | - Distro key          |    (keys are being enrolled)
-                    | - Ephemeral key       |------------------------------> +-------------+
-                    +-----------------------+                                | MOK Manager |
-                      |                                                      |             |    (signed by ephemeral key)
+                    | - Temporary key       |------------------------------> +-------------+
+                    +-----------------------+                                | MOK Manager |    (signed by
+                      |                                                      |             |    temporary key)
                       | (no keys are being enrolled)                         +-------------+
                       |                                                        |---> Store key in MOK database
-                      |                                                              (non-volatile storage) and reboot
+                      |                                                              (non-volatile storage)
+                      |                                                              and reboot
                       |---> +-------------------+
                             |     Bootloader    |
                             |                   |    (signed by distro/MOK key)
@@ -279,14 +280,14 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 9. Note that the initrd (if present) and the rootfs, while part of the overall verified boot flow, is not covered in Secure Boot.
     - Initrd is possible to be covered by building and signing it as part of a Unified Kernel Image (UKI).
         - UKI combines a stub bootloader (like the EFI Stub), kernel, initrd and associated metadata like the kernel command-line into a single image.
-    - Rootfs is covered via measures like dm-verity.
+        - If using initrd via UKI, the rootfs might further be verified via a user-space component in the initrd.
     - Loading of trusted kernel modules is supported by kernel module signing.
 
 
 ## Kernel Module Signing
 
 1. Controls loading of untrusted kernel modules into a running kernel.
-    - Intended to work as part of the overall verified boot flow.
+    - Intended to work as part of the overall verified boot flow by ensuring use of trusted loadable modules.
     - Relies upon signing modules at build-time and verifying the signatures during module loading.
     - Can be used in conjunction with LoadPin to ensure that the kernel modules are loaded from a trusted filesystem.
 2. Signature enforcement may be:
@@ -307,8 +308,50 @@ Linux kernel will generally provide the controls/features (means to enforce secu
         ```
 
 4. Furthermore, the signing key may be automatically generated during the build, or be manually provided.
-    - Key does not need to be the same as used for Secure Boot.
+    - Key-pair does not need to be the same as the one used for Secure Boot.
 5. See [Module Signing - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/module-signing.html).
+
+
+## Integrity Measurement Architecture (IMA)
+
+1. Provides an LSM to detect **offline** (not runtime) tampering of files in a filesystem.
+    - Based on verifying *measured* hashes of specific files (can be configured) against known good values.
+    - Action on detecting tampered files is configurable (prevent access or merely log).
+2. All IMA functionality require:
+    - Enabling of `CONFIG_IMA` in the defconfig.
+        - Additional options may be used to configure the details (e.g. default hash algorithm).
+    - Enabling of IMA in the kernel command-line parameters (see usage of `ima`).
+        - Additional options may be used to configure the details (e.g. hash algorithm to use, which will override the default algorithm specified in the defconfig).
+3. Note that IMA can make use of Trusted Platform Module (TPM) functionality if available.
+4. IMA can operate in different modes:
+    - Measurement:
+        - Hashes of files are collected and stored within kernel memory. This is the list of known good hashes.
+        - In addition to `ima` , `ima_policy` is used to specify which files should be monitored by IMA.
+        - The measurements can be viewed at `/sys/kernel/security/ima/ascii_runtime_measurements` :
+            - Entries will have the format: `<PCR-IDX> <metadata-hash> <template-name> <hash-algo>:<hash-of-file-content> /path/to/file`
+                - `<PCR-IDX>` refers to the TPM Platform Configuration Register (PCR). The collected values will be anchored there (only valid if TPM is used).
+                - `<metadata-hash>` is a hash over the length and value of the file hash and its path.
+                - `<template-name>` dictates the format of the specified file hash. For `ima-ng` , this is `<hash-algo>:<hash-of-file-content>` .
+            - E.g. `10 2ca7f609619066538b51f6482290aca86f6bb74b ima-ng sha1:d0d5900fa45b4c842ce9791fc26c67b4f3984729 /etc/inputrc`
+    - Appraisal:
+        - Has 2 steps (requires a reboot between each step):
+            - Create known good hashes: Collected and stored as extended attributes (xattr) on the filesystem (see `security.ima` xattr).
+                - Requires corresponding support in filesystems. Supported with filesystems like ext4 and btrfs.
+                - Requires the necessary files to be accessed, to trigger xattr creation.
+                - It may be possible to do this step offline during filesystem construction (e.g. Yocto supports this).
+            - Logging of file hash mismatches OR restricting access to files with mismatched hashes:
+                - Done based on the known good hashes stored in filesystem xattrs.
+                - Files with no hashes or mismatched hashes will be treated the same way.
+                - Note that the creation of known good hashes is disabled here.
+                - For any **runtime** (not offline) changes on files with known good hashes, the measurements in the xattrs are kept up to date.
+        - For both steps, the following are required in addition to those set for the collection mode:
+            - `CONFIG_IMA_APPRAISE` and `CONFIG_IMA_APPRAISE_BOOTPARAM` in the defconfig.
+            - Use of `ima_appraise` in the kernel command-line parameters.
+                - Creating the known good hashes requires `ima_appraise=fix` .
+                - Logging file hash mismatches while not preventing access requires `ima_appraise=log` .
+                - Preventing access to files with hash mismatches (will log as well) requires `ima_appraise=enforce` .
+5. See [Linux IMA - Red Hat](https://www.redhat.com/en/blog/how-use-linux-kernels-integrity-measurement-architecture).
+6. Note that the Extended Verification Module (EVM) can be used to further protect against **offline** (not runtime) modification of filesystem xattrs (including IMA xattrs).
 
 
 ## fs-verity
