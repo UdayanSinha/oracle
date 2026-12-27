@@ -11,6 +11,7 @@
 #		  These are copied to the working directory of an instance.
 #
 # QEMU_MAX_INSTANCE = Max. number of allowed QEMU instances.
+# QEMU_KERN_CMDLINE = Additional kernel command-line arguments.
 
 QEMU_SIM_DIR=/tmp/qemu
 QEMU_UTIL_DIR=/home/${USER}/Workspace/kernel/qemu-utils
@@ -31,7 +32,7 @@ then
 	sudo qemu-system-x86_64 -enable-kvm -nographic -machine q35 \
 		-cpu ${QEMU_CPU} -smp ${QEMU_NUM_CPU} -m ${QEMU_RAM} \
 		-kernel ${QEMU_KERN} -hda ${QEMU_ROOTFS} \
-		-append "root=/dev/sda rw console=ttyS0" \
+		-append "root=/dev/sda rw console=ttyS0 ${QEMU_KERN_CMDLINE}" \
 		--device e1000,netdev=net0 \
 		-netdev user,id=net0,hostfwd=tcp::${QEMU_SSH_PORT_BASE}-:22
 else
@@ -68,7 +69,7 @@ else
 			-cpu ${QEMU_CPU} -smp ${QEMU_NUM_CPU} -m ${QEMU_RAM} \
 			-kernel ${QEMU_SIM_DIR}/${QEMU_INSTANCE}/bzImage \
 			-hda ${QEMU_SIM_DIR}/${QEMU_INSTANCE}/disk.img \
-			-append "root=/dev/sda rw console=ttyS0" \
+			-append "root=/dev/sda rw console=ttyS0 ${QEMU_KERN_CMDLINE}" \
 			--device e1000,netdev=net0 \
 			-netdev user,id=net0,hostfwd=tcp::${QEMU_SSH_PORT}-:22
 

@@ -11,6 +11,7 @@
 #		  These are copied to the working directory of an instance.
 #
 # QEMU_MAX_INSTANCE = Max. number of allowed QEMU instances.
+# QEMU_KERN_CMDLINE = Additional kernel command-line arguments.
 
 QEMU_SIM_DIR=/tmp/qemu
 QEMU_UTIL_DIR=/home/${USER}/Workspace/kernel/qemu-utils
@@ -31,7 +32,7 @@ then
 	sudo qemu-system-arm64 -nographic -machine virt \
 		-cpu ${QEMU_CPU} -smp ${QEMU_NUM_CPU} -m ${QEMU_RAM} \
 		-kernel ${QEMU_KERN} \
-		-append "root=/dev/vda rw console=ttyAMA0" \
+		-append "root=/dev/vda rw console=ttyAMA0 ${QEMU_KERN_CMDLINE}" \
 		-drive if=none,file=${QEMU_ROOTFS},format=raw,id=hd0 \
 		-device virtio-blk-device,drive=hd0 \
 		--device e1000,netdev=net0 \
@@ -69,7 +70,7 @@ else
 		sudo qemu-system-arm64 -nographic -machine virt \
 			-cpu ${QEMU_CPU} -smp ${QEMU_NUM_CPU} -m ${QEMU_RAM} \
 			-kernel ${QEMU_SIM_DIR}/${QEMU_INSTANCE}/Image.gz \
-			-append "root=/dev/vda rw console=ttyAMA0" \
+			-append "root=/dev/vda rw console=ttyAMA0 ${QEMU_KERN_CMDLINE}" \
 			-drive if=none,file=${QEMU_SIM_DIR}/${QEMU_INSTANCE}/disk.img,format=raw,id=hd0 \
 			-device virtio-blk-device,drive=hd0 \
 			--device e1000,netdev=net0 \
