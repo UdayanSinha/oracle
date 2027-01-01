@@ -243,15 +243,15 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 7. The flow below demonstrates how keys may be created and enrolled in UEFI:
 
     ```console
-    # create a key
-    openssl req -new -x509 -newkey rsa:4096 -keyout private-keyfile.priv \
-    -outform DER -out public-keyfile.der -days 36500 -subj "/CN=CA Name/"
+    # create a key-pair
+    openssl req -new -x509 -newkey rsa:4096 -keyout /path/to/private-keyfile.priv \
+    -outform DER -out /path/to/public-keyfile.der -days 36500 -subj "/CN=CA Name/"
 
     # prepare PEM file (needed for signing builds later)
-    openssl x509 -inform DER -in public-keyfile.der -out public-keyfile.pem
+    openssl x509 -inform DER -in /path/to/public-keyfile.der -out /path/to/public-keyfile.pem
 
     # request key enrollment with MOK Manager
-    sudo mokutil --import public-keyfile.der
+    sudo mokutil --import /path/to/public-keyfile.der
     sudo mokutil --list-new    # list keys that are requested to be enrolled
     sudo mokutil --list-enrolled    # list keys that are already enrolled
     sudo mokutil --revoke-import    # if the key enrollment request should be aborted
@@ -267,7 +267,7 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 
     ```console
     # key-pair generated previously and enrolled with MOK Manager
-    sbsign --key private-keyfile.priv --cert public-keyfile.pem /path/to/linux-image    # sign the build
+    sbsign --key /path/to/private-keyfile.priv --cert /path/to/public-keyfile.pem /path/to/linux-image    # sign the build
     sbverify --list /path/to/linux-image.signed    # check for signature presence
 
     sudo mv /path/to/linux-image.signed /boot/linux-image
@@ -278,7 +278,7 @@ Linux kernel will generally provide the controls/features (means to enforce secu
     ```
 
 9. Note that the initrd (if present) and the rootfs, while part of the overall verified boot flow, is not covered in Secure Boot.
-    - Initrd is possible to be covered by building and signing it as part of a Unified Kernel Image (UKI).
+    - Initrd is possible to be covered by building and signing it as part of a Unified Kernel Image (UKI) for UEFI systems.
         - UKI combines a stub bootloader (like the EFI Stub), kernel, initrd and associated metadata like the kernel command-line into a single image.
         - If using initrd via UKI, the rootfs might further be verified via a user-space component in the initrd.
     - Loading of trusted kernel modules is supported by kernel module signing.
@@ -351,10 +351,134 @@ Linux kernel will generally provide the controls/features (means to enforce secu
                 - Logging file hash mismatches while not preventing access requires `ima_appraise=log` .
                 - Preventing access to files with hash mismatches (will log as well) requires `ima_appraise=enforce` .
 5. See [Linux IMA - Red Hat](https://www.redhat.com/en/blog/how-use-linux-kernels-integrity-measurement-architecture).
-6. Note that the Extended Verification Module (EVM) can be used to further protect against **offline** (not runtime) modification of filesystem xattrs (including IMA xattrs).
+6. Note that the Extended Verification Module (EVM) can be used to further protect against **offline** (not runtime) modification of security xattrs (including IMA xattrs).
+
+
+## dm-verity
+
+1. Part of the device-mapper functionality.
+    - Allows mapping of physical block devices onto virtual/logical block devices.
+    - Provides the foundation for features like Logical Volume Management (LVM).
+2. Used to prevent tampering (online and offline) of filesystems which reside on a **writable storage**.
+    - Filesystem will be mounted as RO (even if RO is not specified in mount options).
+    - Mounting a filesystem directly as RW outside of dm-verity is enough for it to be rejected when using dm-verity to mount it afterwards (even if nothing was modified).
+3. While dm-verity can be used with any filesystem, it is intended to work as part of the overall verified boot flow by preventing rootfs tampering.
+    - Certain directories are typically needed to be writable (e.g. `/var` , `/tmp` ).
+    - In that case, the dm-verity protected rootfs would be mounted first, followed by mounting other RW filesystems to these directories.
+4. Relies on a Merkle tree of hashes for efficiency. See [Merkle Tree - Wikipedia](https://en.wikipedia.org/wiki/Merkle_tree).
+    - When mounting the filesystem, the root hash needs to be provided (ideally from a trusted source) to perform the initial integrity check.
+    - The lower-level hashes are stored with the data. Their integrity is checked on-demand i.e. when a block from the filesystem is read.
+    - If access goes via the page cache, then the lower-level hashes are verified every time they are read into the page cache (including a read after eviction).
+    - This protects againsts cases where there may be modifications outside Linux (e.g. malicious storage controller firmware).
+5. To use dm-verity:
+    - `CONFIG_DM_VERITY` (and potentially related options including hash algorithm support) needs to be enabled in the defconfig.
+    - A block device containing a filesystem needs to be prepared. The sequence below demonstrates this with loop devices using `veritysetup` :
+
+        ```console
+        export MNT="/mnt"
+
+        # prepare block device + filesystem
+        truncate -s 16M /path/to/data.ext4    # filesystem with data
+        truncate -s 4M /path/to/verity.raw    # hashes for the filesystem
+        mkfs.ext4 -b 4k /path/to/data.ext4
+
+        sudo mount -o loop /path/to/data.ext4 ${MNT}
+        echo "Hello" > ${MNT}/test-file1
+        echo "World" > ${MNT}/test-file2
+        sudo umount ${MNT}
+
+        # prepare hash tree
+        sudo veritysetup -v --debug format /path/to/data.ext4 /path/to/verity.raw    # will print out the root hash
+
+        # steps below need to be repeated before attempting use of the block device (e.g. every reboot)
+
+        sudo veritysetup open /path/to/data.ext4 <mapping-name> /path/to/verity.raw <root-hash>
+        sudo mount /dev/mapper/<mapping-name> ${MNT}
+        ```
+
+6. The root hash can be optionally signed to verify that it originates from a trusted source. To use this:
+    - By default, this relies on the kernel trusted keyring. If using that, then the corresponding support needs to be enabled:
+        - Enable `CONFIG_SYSTEM_TRUSTED_KEYRING` in defconfig.
+        - Generate the key-pair and specify the `.pem` file in `CONFIG_SYSTEM_TRUSTED_KEYS`.
+    - `CONFIG_DM_VERITY_VERIFY_ROOTHASH_SIG` needs to be enabled in the defconfig.
+    - The root-hash can be put in a file and signed. This file is passed to `veritysetup` when mounting the block device.
+    - The sequence below demonstrates this:
+
+        ```console
+        export MNT="/mnt"
+
+        # prepare block device + filesystem (follow previous steps)
+
+        # create a key-pair
+        openssl req -new -x509 -newkey rsa:4096 -keyout /path/to/private-keyfile.priv \
+        -outform DER -out /path/to/public-keyfile.der -days 36500 -subj "/CN=CA Name/"
+
+        # prepare PEM file
+        openssl x509 -inform DER -in /path/to/public-keyfile.der -out /path/to/public-keyfile.pem
+
+        # prepare hash tree and sign the root hash
+        veritysetup -v --debug format /path/to/data.ext4 /path/to/verity.raw \
+        --root-hash-file /path/to/root-hash
+
+        openssl smime -sign -in /path/to/root-hash -inkey private-keyfile.priv \
+        -signer public-keyfile.pem -outform DER -binary -noattr -out /path/to/root-hash.sig
+
+        # steps below need to be repeated before attempting use of the block device (e.g. every reboot)
+
+        sudo veritysetup open /path/to/data.ext4 <mapping-name> /path/to/verity.raw \
+        --root-hash-file=/path/to/root-hash --root-hash-signature=/path/to/root-hash.sig
+
+        sudo mount /dev/mapper/<mapping-name> ${MNT}
+        ```
+
+    - The hash partition does not require separate signing since it will not correspond to the root hash if tampered with.
+7. Note that signature verification for root hashes can be done by other means too.
+    - E.g. if using dm-verity for a rootfs with verified boot, this can also be achieved via custom user-space infrastructure in an initrd.
 
 
 ## fs-verity
+
+1. Part of a filesystem's functionality (i.e. not possible to use on a filesystem which does not support it).
+2. Used to prevent tampering (online and offline) of individual files on a **writeable filesystem**.
+    - Differs from dm-verity which operates on the block-device level and requires the entire filesystem to be mounted as RO.
+3. Relies on a Merkle tree of hashes for efficiency. See [Merkle Tree - Wikipedia](https://en.wikipedia.org/wiki/Merkle_tree).
+    - Calculated for each file that is to use fs-verity.
+    - Before accessing a file for the first time, an initial integrity check is needed:
+        - fs-verity is enabled on that file. This will make the file RO, but it can still be deleted.
+        - Root hash of the file is measured and compared against the reference root hash (ideally from a trusted source).
+    - After this, fs-verity will verify hashes for each block of the file on-demand i.e. when it is read.
+    - If the file access goes via the page cache, then the block hashes are verified every time (they are read into the page cache) including a read after eviction.
+    - This protects againsts cases where the file may be modified outside Linux (e.g. malicious storage controller firmware).
+4. To use fs-verity:
+    - `CONFIG_FS_VERITY` (and potentially related options including hash algorithm support) needs to be enabled in the defconfig.
+    - The filesystem needs to be pre-formatted with `-O verity` . fs-verity is then used on the desired files via `ioctl()` .
+    - The sequence below demonstrates usage via `fsverity` :
+
+        ```console
+        export IMG=${PWD}/fs.img
+        export MNT=/mnt
+
+        # prepare an RW filesystem with some files
+        dd if=/dev/zero of=${IMG} bs=4k count=100
+        mkfs -t ext4 -b 4k -O verity ${IMG}
+        mount -o loop ${IMG} ${MNT}
+        echo "Hello" > ${MNT}/test-file
+
+        # calculate reference root hash (store somewhere secure, SHA256 used as an example)
+        fsverity digest --hash-alg=sha256 --block-size=4096 ${MNT}/test-file
+
+        # steps below need to be repeated before use of the files (e.g. every reboot)
+
+        # enable fs-verity
+        fsverity enable --hash-alg=sha256 --block-size=4096 ${MNT}/test-file
+
+        # read the measured root hash (and verify against the reference root-hash)
+        fsverity measure ${MNT}/test-file
+        ```
+
+5. Kernel also has built-in support for signing the root-hash, and verifying this signature (but it is not considered to be the best approach overall).
+6. Kernel generally recommends approaches like IMA or custom user-space infrastructure for hash verification (including signatures on root hashes).
+7. See [fs-verity - The Linux Kernel Documentation](https://docs.kernel.org/filesystems/fsverity.html).
 
 
 ## Audit
