@@ -3,7 +3,7 @@
 
 ## Notes
 
-- Tested on an `x86_64` PC with Fedora Workstation 43 KDE.
+- Tested with Fedora Workstation 45.
 - See [Fedora Quick Docs](https://docs.fedoraproject.org/en-US/quick-docs).
 
 
@@ -36,6 +36,8 @@ sudo dnf install htop
 sudo dnf install dracut-config-rescue
 sudo dnf install efivar
 sudo dnf install acpitool
+sudo dnf install veritysetup
+sudo dnf install fsverity-utils
 sudo dnf install vlc
 sudo dnf install java
 sudo dnf install google-chrome-stable

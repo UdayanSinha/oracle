@@ -3,7 +3,7 @@
 
 ## Notes
 
-- Tested on Legion Pro 7i 16IRX8H with Ubuntu 24.04 LTS.
+- Tested with Ubuntu 24.04 LTS.
 - Battery Charging Limiter on Legion Pro 7i 16IRX8H: `/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/conservation_mode`
 
 
@@ -23,6 +23,8 @@ sudo apt install curl
 sudo apt install git
 sudo apt install gnupg2
 sudo apt install efivar
+sudo apt install cryptsetup-bin
+sudo apt install fsverity
 sudo apt install acpitool
 sudo apt install pciutils
 sudo apt install i2c-tools
@@ -111,6 +113,8 @@ of the HW platform if needed, and configure system settings.
 ## Set Up The Gaming Environment
 
 ```console
+sudo apt install mangohud
+sudo apt install goverlay
 sudo apt install steam
 sudo apt install lutris    # setup any remaining app stores
 ```
