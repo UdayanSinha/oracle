@@ -20,12 +20,10 @@ Security can be classified into 3 areas:
 2. Security controls/features in the system (HW or SW).
 3. Security policies which utilizes the security controls/features.
 
-Linux kernel will generally provide the controls/features (means to enforce security), but leave the policy (firewall rules, capability use, etc) to user-space.
+Linux Kernel will generally provide the controls/features (means to enforce security), but leave the policy (firewall rules, capability use, etc) to user-space.
 
 
-## Basic Security Features
-
-### Discretionary Access Control (DAC)
+## Discretionary Access Control (DAC)
 
 1. Inherited from traditional UNIX.
 2. Owner of a file (or file-like object, including directories) controls access permissions (read, write, execute).
@@ -35,73 +33,6 @@ Linux kernel will generally provide the controls/features (means to enforce secu
     - Gaining privileges (example EUID = 0) via SUID can be prevented by setting the no-new-privileges flag.
     - See [PR_SET_NO_NEW_PRIVS(2const) - man](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html).
 5. POSIX Access Control List (ACL) extends DAC to allow finer control (e.g. specific user in a group, rather than the entire group).
-
-### Linux Security Module (LSM)
-
-1. Infrastructure for security mechanisms to control operations performed by tasks.
-    - Can provide fine-grained or system-wide policy control, depending on the LSM used.
-    - Addresses the gap with DAC, which relies on file-based access control (even with ACL).
-2. Security mechanisms are hooked into specific functions of the kernel (e.g. file opening, task killing, etc) for policy enforcement.
-    - Using the hooks, the LSMs are allowed to accept/reject the requested operation before it can execute.
-3. LSMs work in conjunction with DAC and other security/isolation features. Multiple LSMs may also be used simultaneously.
-4. Note that while there is "module" in the name, an LSM does not have to be a loadable kernel module.
-5. Active LSMs may be viewed in securityfs: `/sys/kernel/security/lsm`
-6. LSMs to be used can be specified:
-    - Via `CONFIG_LSM` .
-    - Via kernel command-line parameters (see usage of `lsm` ).
-7. See [Linux Security Module - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/LSM/index.html).
-
-### Namespaces
-
-1. Allows isolation of how system resources and states (filesystems, tasks, network, etc) are presented to a process.
-2. Not a security mechanism itself, but can be used to implemented security features.
-3. Different namespaces will affect isolation for different resources/states.
-    - Supported namespaces include: mount, IPC, network, user, PID, UTS, time, cgroup
-    - For information on all supported namespaces, see [namespaces(7) - man](https://man7.org/linux/man-pages/man7/namespaces.7.html).
-4. Namespaces are typically configured during process creation ( `clone()` ), or after-process creation ( `setns()` , `unshare()` ).
-5. A given namespace can typically be shared by one or more processes/threads.
-6. For multi-threaded processes, threads can typically be in separate namespaces but there are restrictions.
-    - See [setns(2) - man](https://www.man7.org/linux/man-pages/man2/setns.2.html).
-7. Each process has a `/proc/<PID>/ns` directory, which will have an entry for each supported namespace.
-    - For threads of the same process, this can be checked in `/proc/<PID>/task/<TID>/ns` .
-8. A namespace is generally torn down when the last process/thread using it gets terminated, but there are many exceptions.
-    - One way is to keep a namespace alive by bind-mounting it elsewhere.
-    - This can be used for containers to share pod-level namespaces w/o requiring a pause/infra container.
-    - Note that a pod-level PID namespace cannot be kept alive like this as PID #1 in that namespace must always stay running or the namespace will become unusable.
-    - For other options to do this, see [namespaces(7) - man](https://man7.org/linux/man-pages/man7/namespaces.7.html).
-
-### POSIX Capabilities
-
-1. Privilege management in traditional UNIX is coarse-grained:
-    - Processes are divided into 2 categories: privileged (EUID == 0) and non-privileged (EUID != 0).
-    - Privileged processes are exempt from nearly all privilege checks.
-    - Non-privileged processes undergo privilege checking of their effective UID (EUID), effective GID (EGID) and supplementary GIDs.
-2. Capabilities introduced as an LSM to allow for fine-grained privilege management.
-3. Each capability allows the *privilege* to perform certain operations.
-    - Even with EUID == 0, a process will not necessarily be able to perform these operations without the corresponding capability.
-4. For a multi-threaded process, each thread may have its own capabilities.
-5. Capabilities on a thread are divided into sets: permitted, inheritable, effective, bounded, ambient.
-6. Capabilities can also be inherited from the executable file (program).
-    - Can be prevented by setting the no-new-privileges flag.
-    - See [PR_SET_NO_NEW_PRIVS(2const) - man](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html).
-7. Capability set inheritance from parent to child processes is configurable:
-    - Capability sets are preserved across `fork()` / `clone()` .
-    - Capability sets may or may not be preserved across `execve()` depending on how the capability sets are configured, and if file capabilities are present.
-8. See [capabilities(7)- man](https://man7.org/linux/man-pages/man7/capabilities.7.html).
-
-### Control Group (Cgroup)
-
-1. Only cgroup v2 is considered in this section.
-2. Not a security mechanism itself, but may be used to contain attacks which aim to starve processes of system resources.
-3. Cgroups are used to partition system resources (CPUs, memory, etc) among processes.
-4. Different cgroup *controllers* are available, each allowing partitioning of a specific system resource.
-    - Available cgroup controllers in the system are listed in `cgroup.controllers` of the root cgroup (mount point of `cgroup2` filesystem, typically `/sys/fs/cgroup` ).
-    - To enable/disable a controller, it needs to be specified in `cgroup.subtree_control` with a `+` (enable) or a `-` (disable) prefix. E.g. `+cpuset`
-    - Child cgroup nodes will be able use the controllers once they are enabled.
-5. Each controller provides read-only (for status) and read-write (for config.) files named as `<controller>.<element>` .
-    - The root cgroup may not show all controller files that will otherwise be shown in the child cgroup nodes.
-    - Some controller files may be visible even if the controller was not enabled.
-6. See [Control Group v2 - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html).
 
 
 ## Address Space Layout Randomization (ASLR)
@@ -376,25 +307,29 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 
         ```console
         export MNT="/mnt"
+        export DISK=${PWD}/data.ext4       # could be /dev/sdX
+        export VERITY=${PWD}/verity.raw    # could be /dev/sdY
 
         # prepare block device + filesystem
-        truncate -s 16M /path/to/data.ext4    # filesystem with data
-        truncate -s 4M /path/to/verity.raw    # hashes for the filesystem
-        mkfs.ext4 -b 4k /path/to/data.ext4
+        dd if=/dev/zero of=${DISK} bs=4k count=10000    # filesystem with data
+        dd if=/dev/zero of=${VERITY} bs=4k count=1000    # hashes for the filesystem
+        mkfs -t ext4 -b 4k ${DISK}
 
-        sudo mount -o loop /path/to/data.ext4 ${MNT}
+        sudo mount -o loop ${DISK} ${MNT}
         echo "Hello" > ${MNT}/test-file1
         echo "World" > ${MNT}/test-file2
         sudo umount ${MNT}
 
         # prepare hash tree
-        sudo veritysetup -v --debug format /path/to/data.ext4 /path/to/verity.raw    # will print out the root hash
+        sudo veritysetup -v --debug format ${DISK} ${VERITY}    # will print out the root hash
 
         # steps below need to be repeated before attempting use of the block device (e.g. every reboot)
 
-        sudo veritysetup open /path/to/data.ext4 <mapping-name> /path/to/verity.raw <root-hash>
+        sudo veritysetup open ${DISK} <mapping-name> ${VERITY} <root-hash>
         sudo mount /dev/mapper/<mapping-name> ${MNT}
         ```
+
+    - See [veritysetup(8) - man](https://man7.org/linux/man-pages/man8/veritysetup.8.html).
 
 6. The root hash can be optionally signed to verify that it originates from a trusted source. To use this:
     - By default, this relies on the kernel trusted keyring. If using that, then the corresponding support needs to be enabled:
@@ -406,6 +341,8 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 
         ```console
         export MNT="/mnt"
+        export DISK=${PWD}/data.ext4       # could be /dev/sdX
+        export VERITY=${PWD}/verity.raw    # could be /dev/sdY
 
         # prepare block device + filesystem (follow previous steps)
 
@@ -417,15 +354,14 @@ Linux kernel will generally provide the controls/features (means to enforce secu
         openssl x509 -inform DER -in /path/to/public-keyfile.der -out /path/to/public-keyfile.pem
 
         # prepare hash tree and sign the root hash
-        veritysetup -v --debug format /path/to/data.ext4 /path/to/verity.raw \
-        --root-hash-file /path/to/root-hash
+        veritysetup -v --debug format ${DISK} ${VERITY} --root-hash-file /path/to/root-hash
 
         openssl smime -sign -in /path/to/root-hash -inkey private-keyfile.priv \
         -signer public-keyfile.pem -outform DER -binary -noattr -out /path/to/root-hash.sig
 
         # steps below need to be repeated before attempting use of the block device (e.g. every reboot)
 
-        sudo veritysetup open /path/to/data.ext4 <mapping-name> /path/to/verity.raw \
+        sudo veritysetup open ${DISK} <mapping-name> ${VERITY} \
         --root-hash-file=/path/to/root-hash --root-hash-signature=/path/to/root-hash.sig
 
         sudo mount /dev/mapper/<mapping-name> ${MNT}
@@ -434,6 +370,7 @@ Linux kernel will generally provide the controls/features (means to enforce secu
     - The hash partition does not require separate signing since it will not correspond to the root hash if tampered with.
 7. Note that signature verification for root hashes can be done by other means too.
     - E.g. if using dm-verity for a rootfs with verified boot, this can also be achieved via custom user-space infrastructure in an initrd.
+8. See [dm-verity - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/device-mapper/verity.html).
 
 
 ## fs-verity
@@ -444,24 +381,24 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 3. Relies on a Merkle tree of hashes for efficiency. See [Merkle Tree - Wikipedia](https://en.wikipedia.org/wiki/Merkle_tree).
     - Calculated for each file that is to use fs-verity.
     - Before accessing a file for the first time, an initial integrity check is needed:
-        - fs-verity is enabled on that file. This will make the file RO, but it can still be deleted.
+        - fs-verity is enabled on that file (will make the file RO).
         - Root hash of the file is measured and compared against the reference root hash (ideally from a trusted source).
     - After this, fs-verity will verify hashes for each block of the file on-demand i.e. when it is read.
     - If the file access goes via the page cache, then the block hashes are verified every time (they are read into the page cache) including a read after eviction.
     - This protects againsts cases where the file may be modified outside Linux (e.g. malicious storage controller firmware).
 4. To use fs-verity:
     - `CONFIG_FS_VERITY` (and potentially related options including hash algorithm support) needs to be enabled in the defconfig.
-    - The filesystem needs to be pre-formatted with `-O verity` . fs-verity is then used on the desired files via `ioctl()` .
+    - The filesystem super-block needs to contain `verity` . fs-verity is then used on the desired files via `ioctl()` .
     - The sequence below demonstrates usage via `fsverity` :
 
         ```console
-        export IMG=${PWD}/fs.img
+        export DISK=${PWD}/fs.img    # could be /dev/sdX
         export MNT=/mnt
 
         # prepare an RW filesystem with some files
-        dd if=/dev/zero of=${IMG} bs=4k count=100
-        mkfs -t ext4 -b 4k -O verity ${IMG}
-        mount -o loop ${IMG} ${MNT}
+        dd if=/dev/zero of=${DISK} bs=4k count=100
+        mkfs -t ext4 -b 4k -O verity ${DISK}
+        mount -o loop ${DISK} ${MNT}
         echo "Hello" > ${MNT}/test-file
 
         # calculate reference root hash (store somewhere secure, SHA256 used as an example)
@@ -469,7 +406,7 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 
         # steps below need to be repeated before use of the files (e.g. every reboot)
 
-        # enable fs-verity
+        # enable fs-verity (use same parameters as when calculating the reference root hash)
         fsverity enable --hash-alg=sha256 --block-size=4096 ${MNT}/test-file
 
         # read the measured root hash (and verify against the reference root-hash)
@@ -481,4 +418,135 @@ Linux kernel will generally provide the controls/features (means to enforce secu
 7. See [fs-verity - The Linux Kernel Documentation](https://docs.kernel.org/filesystems/fsverity.html).
 
 
+## Storage Encryption
+
+1. Encryption of data in a storage typically protects against an **offline attack**.
+    - If the data is in a decrypted state while the system is online and compromised, encryption will provide no protection.
+        - E.g. if the entire rootfs is encrypted, then it will need to stay decrypted for the entire duration of the system being online.
+    - An exception is if the data is in a storage that is accessed occasionally, and only decrypted when needed.
+2. Encrytion will also not protect against data deletion or being forced to provide access to the data (coercion).
+3. Support for storage encryption exists in the kernel at 2 primary levels: block device, filesystem.
+    - There may be user-space solutions for encryption at additional levels.
+4. Note that there is stacked/layered filesystem encryption also supported in the kernel (ecryptfs), which is not considered in this text.
+
+### Block Device Encryption (dm-crypt)
+
+1. Encryption and decryption of block I/O is handled via dm-crypt in the device-mapper.
+2. Typically used together with Linux Unified Key Setup (LUKS).
+    - LUKS defines an on-device header to:
+        - Describe the encryption settings used to encrypt/decrypt the data.
+        - Store the *volume key* that is used to encrypt/decrypt the data.
+    - In the LUKS header, the volume key is essentially encrypted and stored in one or more *key-slots* along with supporting metadata.
+        - The encrypted key in each key-slot can be decrypted via a (potentially different) passphrase/credential.
+        - The passphrase/credential could be user-provided or stored securely in a trusted location like TPM.
+    - The key-slot system enables adding/revoking credentials w/o needing to re-encrypt data on the entire device (since the underlying volume key remains the same).
+3. `cryptsetup` can be used to configure dm-crypt with or w/o LUKS. See [cryptsetup(8) - man](https://man7.org/linux/man-pages/man8/cryptsetup.8.html).
+4. `CONFIG_DM_CRYPT` needs to be enabled in the defconfig to allow use of block device encryption.
+5. The sequence below shows how to setup and use block device encryption with a loop device:
+
+    ```console
+    export DISK=${PWD}/data.ext4    # could be /dev/sdX
+    export MNT=/mnt
+
+    # create a block device to encrypt
+    dd if=/dev/zero of=${DISK} bs=4k count=10000
+
+    # setup with encryption with LUKS (will ask to set a passphrase)
+    sudo cryptsetup luksFormat --type=luks2 ${DISK}
+
+    # decrypt and map encrypted block device with device-mapper (enter the passphrase selected above)
+    sudo cryptsetup open ${DISK} <mapping-name>
+
+    # prepare a filesystem on the device
+    mkfs -t ext4 -b 4k /dev/mapper/<mapping-name>
+
+    # mount mapped device and start using it
+    sudo mount /dev/mapper/<mapping-name> ${MNT}
+    echo "Hello" > ${MNT}/test-file1
+    echo "World" > ${MNT}/test-file2
+    ```
+
+6. To use the block device, the following steps need to be repeated everytime (e.g. every reboot):
+
+    ```console
+    sudo cryptsetup open ${DISK} <mapping-name>
+    sudo mount /dev/mapper/<mapping-name> ${MNT}
+    ```
+
+7. If the block-device containing the rootfs is to be encrypted, then the steps to decrypt, map and mount the device can typically be done by a program in the initrd.
+8. Since the encryption is at block device level, it also encrypts all filesystem data structures.
+9. See [dm-crypt - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/device-mapper/dm-crypt.html).
+
+### Filesystem Encryption (fs-crypt)
+
+1. Part of a filesystem's functionality (i.e. not possible to use on a filesystem which does not support it).
+2. Typically only encrypts the data and file/directory names, i.e. filesystem data structures are not encrypted.
+3. To use fs-crypt:
+    - `CONFIG_FS_ENCRYPTION` needs to be enabled in the defconfig.
+    - The filesystem super-block needs to be contain `encrypt` . fs-crypt is then used on the desired paths via `ioctl()` .
+    - The sequence below demonstrates usage via `fscrypt` :
+
+        ```console
+        export DISK=${PWD}/disk.img
+        export MNT=/mnt
+
+        # prepare a filesystem with some files
+        dd if=/dev/zero of=${DISK} bs=4k count=10000
+        mkfs -t ext4 -b 4k -O encrypt ${DISK}
+        sudo mount -o loop ${DISK} ${MNT}
+
+        mkdir -p ${MNT}/hide
+
+        # setup filesystem encryption
+        sudo fscrypt setup ${MNT}    # one-time setup for the filesystem
+        sudo fscrypt encrypt ${MNT}/hide    # add directories to encrypt (will ask to set a passphrase)
+
+        # add data into the directories (encrypted directories must be empty before adding them for encryption above)
+        echo "Hello" > ${MNT}/hide/test-file
+        echo "World" > ${MNT}/no-hide/test-file
+
+        # lock/unlock encrypted directories as needed
+        sudo fscrypt lock ${MNT}/hide
+        sudo fscrypt unlock ${MNT}/hide    # enter the passphrase selected above
+        ```
+
+4. See [fs-crypt- The Linux Kernel Documentation](https://docs.kernel.org/filesystems/fscrypt.html).
+
+
 ## Audit
+
+
+## Linux Security Module (LSM)
+
+1. Infrastructure for security mechanisms to control operations performed by tasks.
+    - Can provide fine-grained or system-wide policy control, depending on the LSM used.
+    - Addresses the gap with DAC, which relies on file-based access control (even with ACL).
+2. Security mechanisms are hooked into specific functions of the kernel (e.g. system calls for file opening, task killing, etc) for policy enforcement.
+    - Using the hooks, the LSMs are allowed to accept/reject the requested operation before it can execute.
+3. LSMs work in conjunction with DAC and other security/isolation features. Multiple LSMs may also be used simultaneously.
+4. Note that while there is "module" in the name, an LSM does not have to be a loadable kernel module.
+5. Active LSMs may be viewed in securityfs: `/sys/kernel/security/lsm`
+6. LSMs to be used can be specified:
+    - Via `CONFIG_LSM` in the defconfig.
+    - Via kernel command-line parameters (see usage of `lsm` ).
+7. Overall support for LSMs is enabled via `CONFIG_SECURITY` in the defconfig.
+8. See [Linux Security Module - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/LSM/index.html).
+
+### POSIX Capabilities
+
+1. Privilege management in traditional UNIX is coarse-grained:
+    - Processes are divided into 2 categories: privileged (EUID == 0) and non-privileged (EUID != 0).
+    - Privileged processes are exempt from nearly all privilege checks.
+    - Non-privileged processes undergo privilege checking of their effective UID (EUID), effective GID (EGID) and supplementary GIDs.
+2. Capabilities introduced as an LSM to allow for fine-grained privilege management.
+3. Each capability allows the *privilege* to perform certain operations.
+    - Even with EUID == 0, a process will not necessarily be able to perform these operations without the corresponding capability.
+4. For a multi-threaded process, each thread may have its own capabilities.
+5. Capabilities on a thread are divided into sets: permitted, inheritable, effective, bounded, ambient.
+6. Capabilities can also be inherited from the executable file (program).
+    - Can be prevented by setting the no-new-privileges flag.
+    - See [PR_SET_NO_NEW_PRIVS(2const) - man](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html).
+7. Capability set inheritance from parent to child processes is configurable:
+    - Capability sets are preserved across `fork()` / `clone()` .
+    - Capability sets may or may not be preserved across `execve()` depending on how the capability sets are configured, and if file capabilities are present.
+8. See [capabilities(7)- man](https://man7.org/linux/man-pages/man7/capabilities.7.html).

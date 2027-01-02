@@ -13,6 +13,9 @@
 - [Memory Addressing](#memory-addressing)
 - [Memory Management](#memory-management)
 - [Caches & Swap](#caches--swap)
+- [Namespaces](#namespaces)
+- [Control Group (cgroup)](#control-group-cgroup)
+- [Logical Volume Management (LVM)](#logical-volume-management-lvm)
 - [enhanced Berkeley Packet Filter (eBPF)](#enhanced-berkeley-packet-filter-ebpf)
 
 
@@ -727,6 +730,43 @@ For page cache, the pages may not correspond to contiguous storage blocks.
     - OOM kill probablity for a process can be adjusted: `/proc/<PID>/oom_score_adj`
         - Values typically range from -1000 (nearly unkillable) to 1000 (most-preferred kill).
 7. Kernel can be configured to panic on OOM kills: `/proc/sys/vm/panic_on_oom`
+
+
+## Namespaces
+
+1. Allows isolation of how system resources and states (filesystems, tasks, network, etc) are presented to a process.
+2. Not a security mechanism itself, but can be used to implement security features.
+3. Different namespaces will affect isolation for different resources/states.
+    - Supported namespaces include: mount, IPC, network, user, PID, UTS, time, cgroup
+    - For information on all supported namespaces, see [namespaces(7) - man](https://man7.org/linux/man-pages/man7/namespaces.7.html).
+4. Namespaces are typically configured during process creation ( `clone()` ), or after-process creation ( `setns()` , `unshare()` ).
+5. A given namespace can typically be shared by one or more processes/threads.
+6. For multi-threaded processes, threads can typically be in separate namespaces but there are restrictions.
+    - See [setns(2) - man](https://www.man7.org/linux/man-pages/man2/setns.2.html).
+7. Each process has a `/proc/<PID>/ns` directory, which will have an entry for each supported namespace.
+    - For threads of the same process, this can be checked in `/proc/<PID>/task/<TID>/ns` .
+8. A namespace is generally torn down when the last process/thread using it gets terminated, but there are many exceptions.
+    - One way is to keep a namespace alive by bind-mounting it elsewhere.
+    - This can be used for containers to share pod-level namespaces w/o requiring a pause/infra container.
+    - Note that a pod-level PID namespace cannot be kept alive like this as PID #1 in that namespace must always stay running or the namespace will become unusable.
+    - For other options to do this, see [namespaces(7) - man](https://man7.org/linux/man-pages/man7/namespaces.7.html).
+
+
+## Control Group (Cgroup)
+
+1. Only cgroup v2 is considered in this section.
+2. Cgroups are used to partition system resources (CPUs, memory, etc) among processes.
+3. Different cgroup *controllers* are available, each allowing partitioning of a specific system resource.
+    - Available cgroup controllers in the system are listed in `cgroup.controllers` of the root cgroup (mount point of `cgroup2` filesystem, typically `/sys/fs/cgroup` ).
+    - To enable/disable a controller, it needs to be specified in `cgroup.subtree_control` with a `+` (enable) or a `-` (disable) prefix. E.g. `+cpuset`
+    - Child cgroup nodes will be able use the controllers once they are enabled.
+4. Each controller provides read-only (for status) and read-write (for config.) files named as `<controller>.<element>` .
+    - The root cgroup may not show all controller files that will otherwise be shown in the child cgroup nodes.
+    - Some controller files may be visible even if the controller was not enabled.
+5. See [Control Group v2 - The Linux Kernel Documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html).
+
+
+## Logical Volume Management (LVM)
 
 
 ## enhanced Berkeley Packet Filter (eBPF)
