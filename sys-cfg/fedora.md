@@ -36,6 +36,8 @@ sudo dnf install htop
 sudo dnf install dracut-config-rescue
 sudo dnf install efivar
 sudo dnf install acpitool
+sudo dnf install fscrypt
+sudo dnf install cryptsetup
 sudo dnf install veritysetup
 sudo dnf install fsverity-utils
 sudo dnf install vlc

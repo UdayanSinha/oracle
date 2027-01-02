@@ -23,6 +23,8 @@ sudo apt install curl
 sudo apt install git
 sudo apt install gnupg2
 sudo apt install efivar
+sudo apt install fscrypt
+sudo apt install cryptsetup
 sudo apt install cryptsetup-bin
 sudo apt install fsverity
 sudo apt install acpitool
